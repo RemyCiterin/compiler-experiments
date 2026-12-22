@@ -123,27 +123,15 @@ fn main() {
             }
         };
 
-    //println!("{program}");
-    //println!("{table}");
     into_ssa(&mut table);
     optimize(&mut table);
-
-    //table.pp_text();
-    // write(format!("{table}"), format!("{file_name}.ir"));
 
     write(
         format!("{table}"),
         format!("{output_dir}/{file_name}.ir")
     );
 
-    // let mut interp = interpreter::Interpreter::new(&table);
-    // interp.interpret_function();
-    // println!("{}", interp.stats);
-
     let rtl_table = translate(table);
-
-    //rtl_table.pp_text();
-    // write(format!("{rtl_table}"), format!("{file_name}.rtl"));
 
     write(
         format!("{rtl_table}"),
@@ -153,19 +141,12 @@ fn main() {
     let ltl_table: ltl::LtlSymbolTable<arch::rv32::RvArch>
         = ltl::LtlSymbolTable::new(rtl_table);
 
-    //println!("{ltl_table}");
-
     let mut interp =
-        ltl::interpreter::Interpreter::new(&ltl_table);
+        ltl::interpreter::Interpreter::new(&ltl_table, format!("main"));
     interp.interpret_function();
     for (name,stats) in interp.stats.iter() {
         println!("{name}: {stats}");
     }
-
-
-    // for (name, stats) in interp.stats.iter() {
-    //     println!("function {name}: {stats}\n");
-    // }
 
     write(
         format!("{ltl_table}"),
@@ -187,7 +168,7 @@ fn main() {
     }
 
     file = std::fs::File::open(
-        format!("test.spv")
+        format!("build/test.spv")
     ).unwrap();
 
     let vec: Vec<u8> =

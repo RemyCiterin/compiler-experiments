@@ -1,13 +1,13 @@
 generate:
-	RUST_BACKTRACE=1 cargo build --release
+	RUST_BACKTRACE=1 cargo build
 	cp ./target/release/compiler-experiments ./compiler
 
 
 example/%.s: example/%.lang
-	RUST_BACKTRACE=1 RUST_BACKTRACE=full cargo run --release -- $(@:example/%.s=%) example build
+	RUST_BACKTRACE=1 RUST_BACKTRACE=full cargo run -- $(@:example/%.s=%) example build
 
 OCL_FLAGS = \
-					 -target spir -emit-llvm -O2 -cl-std=CL3.0
+					 -target spir -emit-llvm -O2 -cl-std=CL3.0  -fno-vectorize -fno-slp-vectorize
 
 LL_FLAGS = -emit-llvm -O2 -target riscv32
 
@@ -21,15 +21,14 @@ zig:
 opencl: clean
 	# Generate the llvm bytecode for each the input files
 	clang $(OCL_FLAGS) -Istdlib -c stdlib/malloc.c -o build/malloc.bc
-	clang $(OCL_FLAGS) -c test.c \
-		-Istdlib -Lstdlib
+	cp test.c build/test.c
+	clang $(OCL_FLAGS) -c build/test.c -o build/test.bc -Istdlib
 	# Link the llvm bytecode of all the inputs
-	llvm-link test.bc build/*.bc -o build/main.bc
+	llvm-link build/*.bc -o build/main.bc
 	# Generate a spirv file from the llvm bytecode
-	llvm-spirv build/main.bc -o test.spv
+	llvm-spirv build/main.bc -o build/test.spv
 	# Diassemble spirv and llvm bytecodes
-	spirv-dis test.spv > test.asm
-	llvm-dis test.bc > test.ll
+	spirv-dis build/test.spv > build/test.asm
 	# Run compiler
 	make example/brainfuck.s
 

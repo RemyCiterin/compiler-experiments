@@ -11,514 +11,11 @@ use std::collections::HashMap;
 
 use crate::ssa::*;
 
-type SWord = crate::ssa::Word;
-
-#[derive(Clone)]
-pub enum Type {
-    /// A pointer to a type identifier, the size/alignment of a pointer is always 32-bits
-    Pointer(Word),
-
-    /// A struct as a list of structs, this type contains the offset of each field in memory, the
-    /// type identifiers of each fields, and the global size/alignment of the type.
-    Struct{
-        fields: Vec<Word>,
-        offsets: Vec<usize>,
-        align: usize,
-        size: usize,
-    },
-
-    /// A type of arrays of `count` elements of type identifier `item`
-    Array{
-        items: Word,
-        count: usize
-    },
-
-
-    Function{
-        args: Vec<Word>,
-        ret: Word
-    },
-
-    /// 64 bit signed integer
-    I64,
-
-    /// 32 bit signed integer
-    I32,
-
-    /// 16 bit signed integer
-    I16,
-
-    /// 8 bit signed integer
-    I8,
-
-    /// 64 bit signed integer
-    U64,
-
-    /// 32 bit signed integer
-    U32,
-
-    /// 16 bit signed integer
-    U16,
-
-    /// 8 bit signed integer
-    U8,
-
-    /// 32 bit floating point
-    Float,
-
-    /// 64 bit floating point
-    Double,
-
-    /// 16 bit floating point
-    Half,
-
-    /// Zero bits type
-    Void,
-
-    /// One byte, can be only zero (false) or one (true)
-    Bool,
-}
-
-impl std::fmt::Display for Type {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Bool => write!(f, "bool"),
-            Self::Void => write!(f, "void"),
-            Self::Pointer(raw) => write!(f, "*t{raw}"),
-            Self::Array{items, count} => write!(f, "t{items}[{count}]"),
-            Self::Function{args, ret} => {
-                write!(f, "t{ret} (")?;
-
-                for i in 0..args.len() {
-                    if i != 0 {write!(f, ", ")?;}
-                    write!(f, "t{}", args[i])?;
-                }
-
-                write!(f, ")")
-            }
-            Self::Struct{fields, align, size, ..} => {
-                write!(f, "struct({align}, {size}){{")?;
-
-                for i in 0..fields.len() {
-                    if i != 0 {write!(f, ", ")?;}
-                    write!(f, "t{}", fields[i])?;
-                }
-
-                write!(f, "}}")
-            }
-            Self::Float => write!(f, "f32"),
-            Self::Double => write!(f, "f64"),
-            Self::Half => write!(f, "f16"),
-            Self::U64 => write!(f, "u64"),
-            Self::U32 => write!(f, "u32"),
-            Self::U16 => write!(f, "u16"),
-            Self::U8 => write!(f, "u8"),
-            Self::I64 => write!(f, "i64"),
-            Self::I32 => write!(f, "i32"),
-            Self::I16 => write!(f, "i16"),
-            Self::I8 => write!(f, "i8"),
-        }
-    }
-}
-
-#[derive(Clone)]
-pub struct Env {
-    // Map the type identifiers to their type construction
-    types: Vec<Option<Type>>,
-
-    // Return the type of each global variables
-    globals: Vec<Option<(Word, Vec<SWord>)>>,
-
-    variables: Vec<(String, Vec<SWord>)>,
-
-    // Name of the variables and function in the program
-    names: Vec<Option<String>>,
-}
-
-pub fn up2(x: usize) -> usize {
-    if x < 3 {return x;}
-    usize::pow(2, usize::ilog2(x-1)+1)
-}
-
-impl Env {
-    pub fn new() -> Self {
-        Self {
-            types: Vec::new(),
-            globals: Vec::new(),
-            variables: Vec::new(),
-            names: Vec::new(),
-        }
-    }
-
-    // Alignment of a type, muts be a power of two
-    pub fn get_type_align(&self, x: Word) -> usize {
-        match self.get_type(x) {
-            Type::Void => 0,
-            Type::Bool => 1,
-            Type::Pointer(..) => 4,
-            Type::Function{..} => 4,
-            Type::Struct{align, ..} => *align,
-            Type::Array{items, ..} => self.get_type_align(*items),
-            Type::I64 | Type::U64 | Type::Double => 8,
-            Type::I32 | Type::U32 | Type::Float => 4,
-            Type::I16 | Type::U16 | Type::Half => 2,
-            Type::I8 | Type::U8 => 1,
-        }
-    }
-
-    // Return the size of a type in bytes
-    pub fn get_type_size(&self, x: Word) -> usize {
-        match self.get_type(x) {
-            Type::Void => 0,
-            Type::Bool => 1,
-            Type::Pointer(..) => 4,
-            Type::Function{..} => 4,
-            Type::Array{items, count} => count * self.get_type_size(*items),
-            Type::Struct{size, ..} => *size,
-            Type::I64 | Type::U64 | Type::Double => 8,
-            Type::I32 | Type::U32 | Type::Float => 4,
-            Type::I16 | Type::U16 | Type::Half => 2,
-            Type::I8 | Type::U8 => 1,
-        }
-    }
-
-    // Return the number of bytes used to represent the type, in case of a vector, if the type is
-    // not aligned then a smaller number of bytes can be used that the result of sizeof. As example
-    // only three words are necessary to represent an int3, so it is possible to comute their
-    // additions in 3 operations instead of 4 if we use sizeof words to represent the object
-    pub fn get_type_bytes(&self, x: Word) -> usize {
-        match self.get_type(x) {
-            Type::Void => 0,
-            Type::Bool => 1,
-            Type::Pointer(..) => 4,
-            Type::Function{..} => 4,
-            Type::Array{items, count} => count * self.get_type_size(*items),
-            Type::Struct{size, ..} => *size,
-            Type::I64 | Type::U64 | Type::Double => 8,
-            Type::I32 | Type::U32 | Type::Float => 4,
-            Type::I16 | Type::U16 | Type::Half => 2,
-            Type::I8 | Type::U8 => 1,
-        }
-    }
-
-    #[inline]
-    pub fn get_type_words(&self, x: Word) -> usize {
-        let bytes = self.get_type_bytes(x);
-        return (bytes+3)/4;
-    }
-
-    pub fn get_type(&self, x: Word) -> &Type {
-        self.types[x as usize].as_ref().unwrap()
-    }
-
-    pub fn get_global(&self, x: Word) -> Word {
-        self.globals[x as usize].as_ref().unwrap().0
-    }
-
-    pub fn get_global_data(&self, x: Word) -> &[SWord] {
-        &self.globals[x as usize].as_ref().unwrap().1
-    }
-
-    fn add_type(&mut self, x: Word, ty: Type) {
-        println!("t{x} := {ty}");
-
-        while self.types.len() as u32 <= x {self.types.push(None);}
-        self.types[x as usize] = Some(ty);
-    }
-
-    fn add_name(&mut self, x: Word, name: String) {
-        while self.names.len() as u32 <= x {self.names.push(None);}
-        if self.names[x as usize].is_some() { return; }
-        self.names[x as usize] = Some(name);
-    }
-
-    fn get_name(&mut self, x: Word) -> Option<&String> {
-        while self.names.len() as u32 <= x {self.names.push(None);}
-        self.names[x as usize].as_ref()
-    }
-
-    fn add_global(&mut self, x: Word, ty: Word, vec: Vec<SWord>) {
-        while self.globals.len() as u32 <= x {self.globals.push(None);}
-        self.globals[x as usize] = Some((ty, vec.clone()));
-
-        print!("c{x} := ");
-        for i in 0..vec.len() {
-            if i != 0 { print!(", "); }
-            print!("{}", vec[i]);
-        }
-
-        println!();
-    }
-
-
-    fn add_type_int(&mut self, instr: &Instruction) {
-        let width = instr.operands[0].unwrap_literal_bit32() as usize;
-        let signedness = instr.operands[1].unwrap_literal_bit32();
-
-        let ty = match (width, signedness) {
-            (64, 0) => Type::U64,
-            (64, 1) => Type::I64,
-            (32, 0) => Type::U32,
-            (32, 1) => Type::I32,
-            (16, 0) => Type::U16,
-            (16, 1) => Type::I16,
-            (8, 0) => Type::U8,
-            (8, 1) => Type::I8,
-            _ => {
-                panic!("The only possible integer width are 8,16,32, or 64 bits")
-            }
-        };
-
-
-        self.add_type(instr.result_id.unwrap(), ty);
-    }
-
-    fn add_type_array(&mut self, instr: &Instruction) {
-        let items = instr.operands[0].unwrap_id_ref();
-        let count = self.get_global_data(instr.operands[1].unwrap_id_ref())[0].clone();
-
-        match count {
-            SWord::Int(size) =>
-                self.add_type(
-                    instr.result_id.unwrap(),
-                    Type::Array{items, count: size as usize}
-                ),
-            _ => unreachable!()
-        }
-    }
-
-    fn add_type_pointer(&mut self, instr: &Instruction) {
-        let items = instr.operands[1].unwrap_id_ref();
-
-        self.add_type(instr.result_id.unwrap(), Type::Pointer(items));
-    }
-
-    fn add_type_float(&mut self, instr: &Instruction) {
-        let size = instr.operands[0].unwrap_literal_bit32() as usize;
-
-        let ty = match size {
-            64 => Type::Double,
-            32 => Type::Float,
-            16 => Type::Half,
-            _ => {
-                panic!("only 64,32 or 16 bits floating points are supported");
-            }
-        };
-
-        self.add_type(instr.result_id.unwrap(), ty);
-    }
-
-    fn add_type_function(&mut self, instr: &Instruction) {
-        let ret = instr.operands[0].unwrap_id_ref();
-        let mut args = Vec::new();
-
-        for i in 1..instr.operands.len() {
-            args.push(instr.operands[i].unwrap_id_ref());
-        }
-
-        self.add_type(instr.result_id.unwrap(), Type::Function{ret, args});
-    }
-
-    fn add_type_struct(&mut self, instr: &Instruction) {
-        let mut offsets = Vec::new();
-        let mut aligns = Vec::new();
-        let mut sizes = Vec::new();
-        let mut fields = Vec::new();
-        let mut align = 0;
-
-        for op in instr.operands.iter() {
-            let operand = op.unwrap_id_ref();
-            let field_align = self.get_type_align(operand);
-            align = usize::max(field_align, align);
-            sizes.push(self.get_type_size(operand));
-            aligns.push(field_align);
-            fields.push(operand);
-        }
-
-        let mut offset = 0;
-        for i in 0..instr.operands.len() {
-
-            if offset % aligns[i] != 0 {
-                offset += aligns[i] - (offset % aligns[i]);
-            }
-
-            offsets.push(offset);
-            offset += sizes[i];
-        }
-
-        if offset % align != 0 {
-            offset += align - (offset % align);
-        }
-
-        self.add_type(
-            instr.result_id.unwrap(),
-            Type::Struct{
-                size: offset,
-                offsets,
-                fields,
-                align
-            }
-        );
-
-    }
-
-    fn add_variable(&mut self, instr: &Instruction) {
-        let ty = instr.result_type.unwrap();
-
-        let raw_type: u32 = if let Type::Pointer(raw) = self.get_type(ty) { *raw }
-        else { unreachable!() };
-
-        let size = self.get_type_words(raw_type);
-
-        let mut vec = vec![];
-        for i in 0..size {
-            if instr.operands.len() > i + 1 {
-                let op = instr.operands[i+1].unwrap_id_ref();
-                vec.push(self.get_global_data(op)[0].clone());
-            } else {
-                vec.push(SWord::Int(0));
-            }
-        }
-
-        let id = instr.result_id.unwrap();
-        let name = if let Some(name) = self.get_name(id) { name.clone() }
-        else {format!("__anonymous{}", self.variables.len())};
-
-        self.add_global(id, ty, vec![SWord::Addr(name.clone(), 0)]);
-        self.variables.push((name, vec));
-    }
-
-    fn add_constant(&mut self, instr: &Instruction) {
-        let ty = instr.result_type.unwrap();
-        let mut words = vec![];
-
-        for op in instr.operands.iter() {
-            words.push(SWord::Int(op.unwrap_literal_bit32().cast_signed()));
-        }
-
-        self.add_global(instr.result_id.unwrap(), ty, words);
-    }
-
-    fn add_constant_null(&mut self, instr: &Instruction) {
-        let ty = instr.result_type.unwrap();
-
-        let size = self.get_type_words(ty);
-
-        let mut ret = vec![];
-        for _ in 0..size { ret.push(SWord::Int(0)); }
-
-        self.add_global(instr.result_id.unwrap(), ty, ret);
-    }
-
-    fn add_constant_true(&mut self, instr: &Instruction) {
-        let ty = instr.result_type.unwrap();
-
-        self.add_global(instr.result_id.unwrap(), ty, vec![SWord::Int(1)]);
-    }
-
-    fn compose_element(&mut self, buf: &mut Vec<SWord>, item: SWord, offset: usize) {
-        while buf.len() < offset / 4 { buf.push(SWord::Int(0)); }
-
-        if offset % 4 == 0 {
-            buf.push(item);
-            return;
-        }
-
-        let SWord::Int(x) = item else {panic!("unaligned reference")};
-
-        if buf.len() != offset / 4 { buf.push(SWord::Int(0)); }
-        let SWord::Int(y) = item else {panic!("unaligned reference")};
-
-        let bits = (offset % 4) * 8;
-        let mask = (1i32 << bits) - 1;
-        let nmask = !mask;
-
-        buf[offset / 4] = SWord::Int((y & mask) | ((x << bits) & nmask));
-        buf.push(SWord::Int((x >> (32 - bits)) & mask));
-    }
-
-    fn add_constant_composite(&mut self, instr: &Instruction) {
-        let ty = instr.result_type.unwrap();
-        let id = instr.result_id.unwrap();
-
-        let mut array = vec![];
-        match self.get_type(ty).clone() {
-            Type::Array{items, count} => {
-                let size = self.get_type_size(items);
-
-                for i in 0..count {
-                    let idx = instr.operands[i].unwrap_id_ref() as usize;
-
-                    for j in 0..self.get_type_words(items) {
-                        let item: SWord =
-                            self.globals[idx]
-                            .as_ref().unwrap().1[j].clone();
-                        self.compose_element(&mut array, item, size*i + j*4);
-                    }
-                }
-
-            }
-            Type::Struct{fields, offsets, ..} => {
-                assert!(fields.len() == instr.operands.len());
-
-                for i in 0..fields.len() {
-                    let idx = instr.operands[i].unwrap_id_ref() as usize;
-
-                    for j in 0..self.get_type_words(fields[i]) {
-                        let item: SWord =
-                            self.globals[idx]
-                            .as_ref().unwrap().1[j].clone();
-                        self.compose_element(&mut array, item, offsets[i] + j*4);
-                    }
-                }
-            }
-            _ => unreachable!("not a composite type")
-        }
-
-        let size = self.get_type_words(ty);
-        while array.len() < size { array.push(SWord::Int(0)); }
-        while array.len() > size { array.pop(); }
-
-        self.add_global(id, ty, array);
-    }
-
-    fn add_constant_false(&mut self, instr: &Instruction) {
-        let ty = instr.result_type.unwrap();
-
-        self.add_global(instr.result_id.unwrap(), ty, vec![SWord::Int(0)]);
-    }
-
-    fn add_spec_constant_op(&mut self, _instr: &Instruction) {
-        // TODO: fixme
-        unreachable!();
-    }
-
-    pub fn build(&mut self, block: &Vec<Instruction>) {
-        for instr in block.iter() {
-            //println!("\n{:?}", instr);
-
-            match instr.class.opcode {
-                Op::TypeVoid => _ = self.add_type(instr.result_id.unwrap(), Type::Void),
-                Op::TypeBool => _ = self.add_type(instr.result_id.unwrap(), Type::Bool),
-                Op::TypeInt => _ = self.add_type_int(instr),
-                Op::TypeArray => _ = self.add_type_array(instr),
-                Op::TypePointer => _ = self.add_type_pointer(instr),
-                Op::TypeFloat => _ = self.add_type_float(instr),
-                Op::TypeFunction => _ = self.add_type_function(instr),
-                Op::TypeStruct => _ = self.add_type_struct(instr),
-                Op::ConstantNull => _ = self.add_constant_null(instr),
-                Op::ConstantTrue | Op::SpecConstantTrue => _ = self.add_constant_true(instr),
-                Op::ConstantFalse | Op::SpecConstantFalse => _ = self.add_constant_false(instr),
-                Op::SpecConstant | Op::Constant => _ = self.add_constant(instr),
-                Op::Variable => _ = self.add_variable(instr),
-                Op::SpecConstantOp => _ = self.add_spec_constant_op(instr),
-                Op::ConstantComposite | Op::SpecConstantComposite =>
-                    _ = self.add_constant_composite(instr),
-                _ => unreachable!("\n{:?}\n", instr),
-            }
-        }
-    }
-}
+pub mod types;
+pub mod env;
+
+use types::*;
+use env::*;
 
 /// This type represent a value composed of a list of CFG variables (representing 32-bit integers)
 /// and their associated spir-v type. Values can be combined to construct new composites, like
@@ -530,33 +27,38 @@ pub struct Value {
 }
 
 pub struct CfgBuilder {
+    /// Control flow graph being generated
     cfg: Cfg<COp, CCond>,
 
-    // Global variables and types
+    /// Global variables and types, shared between all the functions of an executable
     env: Env,
 
+    /// Name of the current function
     name: String,
 
-    // Associate a cfg label to each spir-v label
+    /// Associate two cfg label to each spir-v label: an entry point and an exit point
     labels: HashMap<Word, (Label,Label)>,
 
-    // As some spir-v variables are more than 32 bits long,
-    // variables are represented using multiple words
+    /// Values of each local variables.
+    /// As some spir-v variables are more than 32 bits long,
+    /// variables are represented using multiple words
     vars: HashMap<Word, Vec<Var>>,
 
+    /// Type of each local variables
     types: HashMap<Word, Word>,
 
-    // Associate a stack slot to each spir-v variable
+    /// Associate a stack slot to each spir-v variable
     slots: HashMap<Word, Slot>,
 
-    // Label of the current block
+    /// Label of the current block
     label: Label,
 
-    // Current statement
+    /// Current statement
     stmt: Vec<Instr<COp, CCond>>,
 }
 
 impl CfgBuilder {
+    /// Create a new CFG builder with a given environment
     pub fn new(env: Env) -> Self {
         let mut cfg = Cfg::new(true);
         let label = cfg.fresh_label();
@@ -574,6 +76,8 @@ impl CfgBuilder {
         }
     }
 
+    /// Transfor an identifier to a  SPIRV label to it's equivalent entry/exit points in the
+    /// generated control flow graph.
     pub fn to_label(&mut self, k: Word) -> (Label,Label) {
         if !self.labels.contains_key(&k) {
             let entry = self.cfg.fresh_label();
@@ -584,6 +88,8 @@ impl CfgBuilder {
         self.labels[&k]
     }
 
+    /// Associate a value to the local variable identifier `k`. Add move instructions to assign
+    /// this value to `k` if `k` is already defined.
     pub fn new_value_with(&mut self, k: Word, v: Value) {
         if self.vars.contains_key(&k) {
             for i in 0..v.val.len() {
@@ -597,11 +103,12 @@ impl CfgBuilder {
         self.vars.insert(k, v.val);
     }
 
+    /// Associate a type and value using uninitialized registers to a local variable identifier `k`
     pub fn new_value(&mut self, k: Word, ty: Word) {
         if self.vars.contains_key(&k) {return;}
         self.types.insert(k, ty);
 
-        let num_var = self.env.get_type_words(ty);
+        let num_var = self.env.types.get_words(ty);
 
         let mut vec = vec![];
         for _ in 0..num_var {
@@ -611,6 +118,10 @@ impl CfgBuilder {
         self.vars.insert(k, vec);
     }
 
+    /// Return the value associated with a local or global variable identifier `k`.
+    ///
+    /// If `k` is a global variable then calling this function may insert new instructions to
+    /// convert the global value into a list of registers.
     pub fn value(&mut self, k: Word) -> Value {
         if (k as usize) < self.env.globals.len() {
             if let Some((ty, dat)) = &self.env.globals[k as usize] {
@@ -710,7 +221,7 @@ impl CfgBuilder {
     // and return the pointer to the `index`-th element of the struct and it's type
     pub fn chain_struct(&mut self, ptr: Var, ty: Word, index: Word) -> (Var,Word) {
         let Type::Struct{offsets, fields, ..} =
-            self.env.get_type(ty) else {panic!()};
+            self.env.types.get(ty) else {panic!()};
 
         let idx_vec = self.env.get_global_data(index);
         assert!(idx_vec.len() == 1);
@@ -732,14 +243,14 @@ impl CfgBuilder {
     // Take a pointer `ptr` to a type `ty` and an index
     // and return the pointer to the `index`-th element of the struct and it's type
     pub fn chain(&mut self, ptr: Var, ty: Word, index: Word) -> (Var,Word) {
-        let item = match self.env.get_type(ty) {
+        let item = match self.env.types.get(ty) {
             Type::Struct{..} => return self.chain_struct(ptr, ty, index),
             | Type::Array{items, ..} =>
                 *items,
             _ => panic!("not a composite type")
         };
 
-        let sz = self.env.get_type_size(item);
+        let sz = self.env.types.get_size(item);
 
         let cst = self.cfg.fresh_var();
         let tmp = self.cfg.fresh_var();
@@ -756,7 +267,7 @@ impl CfgBuilder {
     pub fn gen_access_chain(&mut self, instr: &Instruction) {
         let base = self.value(instr.operands[0].unwrap_id_ref());
 
-        let mut ty = match self.env.get_type(base.ty) {
+        let mut ty = match self.env.types.get(base.ty) {
             Type::Pointer(ty) => *ty,
             _ => panic!("not a pointer type")
         };
@@ -777,11 +288,11 @@ impl CfgBuilder {
 
         let mut val = value.val;
 
-        while val.len() < self.env.get_type_words(ty) {
+        while val.len() < self.env.types.get_words(ty) {
             val.push(self.mk_i32(0));
         }
 
-        while val.len() > self.env.get_type_words(ty) {
+        while val.len() > self.env.types.get_words(ty) {
             val.pop();
         }
 
@@ -792,17 +303,17 @@ impl CfgBuilder {
         let base = self.value(instr.operands[0].unwrap_id_ref());
         let elem = self.value(instr.operands[1].unwrap_id_ref());
 
-        let mut ty = match self.env.get_type(base.ty) {
+        let mut ty = match self.env.types.get(base.ty) {
             Type::Pointer(ty) => *ty,
             _ =>
                 panic!(
                     "not a pointer type: {} at instr:\n{:?}",
-                    self.env.get_type(base.ty),
+                    self.env.types.get(base.ty),
                     instr)
         };
 
         let ptr = base.val[0];
-        let sz = self.env.get_type_size(ty);
+        let sz = self.env.types.get_size(ty);
 
         let idx = elem.val[0];
         assert!(elem.val.len() == 1);
@@ -822,21 +333,21 @@ impl CfgBuilder {
     }
 
     pub fn extract1(&mut self, value: Value, index: usize) -> Value {
-        let offset = match self.env.get_type(value.ty) {
+        let offset = match self.env.types.get(value.ty) {
             Type::Struct{offsets, ..} => offsets[index],
             | Type::Array{items, ..} =>
-                index * self.env.get_type_size(*items),
+                index * self.env.types.get_size(*items),
             _ => panic!("not a composite type")
         };
 
-        let ty = match self.env.get_type(value.ty) {
+        let ty = match self.env.types.get(value.ty) {
             Type::Struct{fields, ..} => fields[index],
             | Type::Array{items, ..} => *items,
             _ => panic!("not a composite type")
         };
 
-        let bytes = self.env.get_type_bytes(ty);
-        let words = self.env.get_type_words(ty);
+        let bytes = self.env.types.get_bytes(ty);
+        let words = self.env.types.get_words(ty);
         let mut val = vec![];
 
         for i in 0..words {
@@ -875,7 +386,7 @@ impl CfgBuilder {
             }
         }
 
-        match self.env.get_type(ty) {
+        match self.env.types.get(ty) {
             Type::I8 => val[0] = self.sign_extend_8(val[0]),
             Type::U8 => val[0] = self.zero_extend_8(val[0]),
             Type::I16 => val[0] = self.sign_extend_16(val[0]),
@@ -1027,13 +538,13 @@ impl CfgBuilder {
         let ty = instr.result_type.unwrap();
         let result = instr.result_id.unwrap();
 
-        let signed = match self.env.get_type(ty) {
+        let signed = match self.env.types.get(ty) {
             Type::I16 | Type::I8 | Type::Half => true,
             _ => false
         };
 
-        let bytes = self.env.get_type_bytes(ty);
-        let align = self.env.get_type_align(ty);
+        let bytes = self.env.types.get_bytes(ty);
+        let align = self.env.types.get_align(ty);
         let val = self.load(pointer, bytes, align, signed);
 
         self.new_value_with(result, Value{ty, val});
@@ -1043,8 +554,8 @@ impl CfgBuilder {
         let pointer = self.value(instr.operands[0].unwrap_id_ref()).val[0];
         let object = self.value(instr.operands[1].unwrap_id_ref());
 
-        let bytes = self.env.get_type_bytes(object.ty);
-        let align = self.env.get_type_align(object.ty);
+        let bytes = self.env.types.get_bytes(object.ty);
+        let align = self.env.types.get_align(object.ty);
         self.store(pointer, object.val, bytes, align);
     }
 
@@ -1174,7 +685,7 @@ impl CfgBuilder {
     pub fn mk_add(&mut self, lhs: Value, rhs: Value) -> Value {
         let ty = lhs.ty;
 
-        match self.env.get_type(ty) {
+        match self.env.types.get(ty) {
             Type::I64 => Value{val: self.mk_add64(lhs.val, rhs.val), ty},
             Type::U64 => Value{val: self.mk_add64(lhs.val, rhs.val), ty},
             Type::I32 => Value{val: self.mk_add32(lhs.val, rhs.val), ty},
@@ -1225,7 +736,7 @@ impl CfgBuilder {
     pub fn mk_sub(&mut self, lhs: Value, rhs: Value) -> Value {
         let ty = lhs.ty;
 
-        match self.env.get_type(ty) {
+        match self.env.types.get(ty) {
             Type::I64 => Value{val: self.mk_sub64(lhs.val, rhs.val), ty},
             Type::U64 => Value{val: self.mk_sub64(lhs.val, rhs.val), ty},
             Type::I32 => Value{val: self.mk_sub32(lhs.val, rhs.val), ty},
@@ -1345,7 +856,7 @@ impl CfgBuilder {
         let rhs = self.value(instr.operands[1].unwrap_id_ref());
         let ty = instr.result_type.unwrap();
 
-        let (size,signed) = match self.env.get_type(ty) {
+        let (size,signed) = match self.env.types.get(ty) {
             Type::I8 => (1,true),
             Type::U8 | Type::Bool => (1,false),
             Type::I16 | Type::Half => (2,true),
@@ -1364,7 +875,7 @@ impl CfgBuilder {
         let arg = self.value(instr.operands[0].unwrap_id_ref());
         let ty = instr.result_type.unwrap();
 
-        let (size,signed) = match self.env.get_type(ty) {
+        let (size,signed) = match self.env.types.get(ty) {
             Type::I8 => (1,true),
             Type::U8 | Type::Bool => (1,false),
             Type::I16 | Type::Half => (2,true),
@@ -1429,7 +940,7 @@ impl CfgBuilder {
 
     pub fn gen_phi(&mut self, instr: &Instruction) {
         let ty = instr.result_type.unwrap();
-        let words = self.env.get_type_words(ty);
+        let words = self.env.types.get_words(ty);
         let count = instr.operands.len() / 2;
         let rd = instr.result_id.unwrap();
 
@@ -1456,11 +967,11 @@ impl CfgBuilder {
 
     pub fn gen_variable(&mut self, instr: &Instruction) {
         let ptr_ty = instr.result_type.unwrap();
-        let ty = if let Type::Pointer(t) = self.env.get_type(ptr_ty) {*t}
+        let ty = if let Type::Pointer(t) = self.env.types.get(ptr_ty) {*t}
         else {panic!()};
 
-        let size = self.env.get_type_size(ty);
-        let align = usize::ilog2(self.env.get_type_align(ty)) as u8;
+        let size = self.env.types.get_size(ty);
+        let align = usize::ilog2(self.env.types.get_align(ty)) as u8;
         let slot = self.cfg.fresh_stack_var(size, align);
 
         let val = vec![self.cfg.fresh_var()];
@@ -1490,7 +1001,7 @@ impl CfgBuilder {
         let ret: Var;
         if let Some(id) = instr.result_id {
             let ty = instr.result_type.unwrap();
-            assert!(self.env.get_type_words(ty) < 2);
+            assert!(self.env.types.get_words(ty) < 2);
 
             ret = self.cfg.fresh_var();
             self.new_value_with(id, Value{val: vec![ret], ty});
@@ -1519,7 +1030,7 @@ impl CfgBuilder {
             let id = instr.result_id.unwrap();
 
             let mut val = vec![];
-            for _ in 0..self.env.get_type_words(ty) {
+            for _ in 0..self.env.types.get_words(ty) {
                 val.push(self.cfg.fresh_arg());
             }
 
@@ -1581,7 +1092,7 @@ impl CfgBuilder {
                     Op::Variable =>
                         self.gen_variable(instr),
                     Op::PtrCastToGeneric =>
-self.gen_ptr_cast_to_generic(instr),
+                        self.gen_ptr_cast_to_generic(instr),
                     Op::LogicalNot |
                         Op::Not |
                         Op::SNegate =>
@@ -1594,7 +1105,7 @@ self.gen_ptr_cast_to_generic(instr),
 
                         if instr.result_type.is_some() && instr.result_id.is_some() {
                             let ty = instr.result_type.unwrap();
-                            let num_var = self.env.get_type_words(ty);
+                            let num_var = self.env.types.get_words(ty);
                             self.new_value(instr.result_id.unwrap(), ty);
 
                             let mut vec = vec![];
@@ -1610,27 +1121,6 @@ self.gen_ptr_cast_to_generic(instr),
                 }
             }
         }
-
-        // println!("{}", self.cfg);
-        // let mut simplifier = simplify_ssa::Simplifier::new(&self.cfg);
-        // simplifier.run(&mut self.cfg);
-
-        // instcombine::combine_instructions(&mut self.cfg);
-
-        // let mut gvn = gvn::ValueTable::new();
-        // gvn.run(&mut self.cfg);
-
-        // let mut dce = dce::Dce::new();
-        // dce.run(&mut self.cfg);
-
-        // self.cfg.gc();
-        // println!("{}", self.cfg);
-
-        // let cfg =
-        //     std::mem::replace(&mut self.cfg, Cfg::new(false));
-        // let tr = crate::isle::Translator::new(cfg);
-        // let rtl = tr.translate();
-        // println!("{rtl}");
     }
 
     pub fn as_rtl(&mut self) -> Cfg<crate::arch::rv32::RvOp, crate::arch::rv32::RvCond> {
@@ -1703,9 +1193,19 @@ pub fn parse_spirv_spec(bytes: &[u8]) -> Module {
     let ltl_table: crate::ltl::LtlSymbolTable<crate::arch::rv32::RvArch> =
         crate::ltl::LtlSymbolTable::new(rtl_table);
 
+    let mut interp =
+        crate::ltl::interpreter::Interpreter::new(&ltl_table, "interp_main".to_string());
+    interp.interpret_function();
+
+    for (name,stats) in interp.stats.iter() {
+        if stats.bundles > 0 {
+            println!("{name}: {stats}");
+        }
+    }
+
     let btl_table = crate::ltl::bundle::BtlSymbolTable::new(ltl_table);
 
-    println!("btl_table: {btl_table}");
+    //println!("btl_table: {btl_table}");
 
     let mut interp =
         crate::ltl::interpreter::BtlInterpreter::new(&btl_table, "interp_main".to_string());
@@ -1719,16 +1219,3 @@ pub fn parse_spirv_spec(bytes: &[u8]) -> Module {
 
     return module;
 }
-
-//pub fn build_function_cfg(fun: &Function) -> Cfg<COp, CCond> {
-//    let mut cfg: Cfg<COp, CCond> = Cfg::new(true);
-//
-//    let mut blocks: Vec<Label> = Vec::new();
-//
-//    for _ in 0..fun.blocks.len() {
-//        blocks.push(cfg.fresh_label());
-//    }
-//
-//
-//    cfg
-//}

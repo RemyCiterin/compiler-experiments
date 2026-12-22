@@ -92,7 +92,7 @@ pub struct Interpreter<'a, A: Arch>{
 }
 
 impl<'a, A: Arch> Interpreter<'a, A> {
-    pub fn new(table: &'a LtlSymbolTable<A>) -> Self {
+    pub fn new(table: &'a LtlSymbolTable<A>, interp_main: String) -> Self {
         let mut symbols: HashMap<String, i32> = HashMap::new();
         let mut memory: HashMap<i32, i32> = HashMap::new();
 
@@ -158,7 +158,7 @@ impl<'a, A: Arch> Interpreter<'a, A> {
             symbols,
             sp: 0x100_FFFC,
             frame: HashMap::new(),
-            symbol: "main".to_string(),
+            symbol: interp_main,
             stats,
         }
     }
