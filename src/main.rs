@@ -86,10 +86,14 @@ pub fn write(content: String, file_name: String) {
     file.write_all(content.as_bytes()).unwrap();
 }
 
+const HELP_STRING: &'static str = "
+    usage: compiler file_name input_dir output_dir
+";
+
 fn main() {
-    let file_name = std::env::args().nth(1).unwrap();
-    let input_dir = std::env::args().nth(2).unwrap();
-    let output_dir = std::env::args().nth(3).unwrap();
+    let file_name = std::env::args().nth(1).expect(HELP_STRING);
+    let input_dir = std::env::args().nth(2).expect(HELP_STRING);
+    let output_dir = std::env::args().nth(3).expect(HELP_STRING);
     println!("{input_dir}/{file_name}.lang");
     let mut file = std::fs::File::open(
         format!("{input_dir}/{file_name}.lang")
@@ -182,17 +186,15 @@ fn main() {
         println!("{name}: {stats}");
     }
 
-    crate::frontend::llvm::run();
+    file = std::fs::File::open(
+        format!("test.spv")
+    ).unwrap();
 
-    //file = std::fs::File::open(
-    //    format!("test.spv")
-    //).unwrap();
+    let vec: Vec<u8> =
+        file
+        .bytes()
+        .map(|r| r.unwrap())
+        .collect();
 
-    //let vec: Vec<u8> =
-    //    file
-    //    .bytes()
-    //    .map(|r| r.unwrap())
-    //    .collect();
-
-    //crate::spirv::parse_spirv_spec(&vec);
+    crate::spirv::parse_spirv_spec(&vec);
 }

@@ -11,14 +11,6 @@ OCL_FLAGS = \
 
 LL_FLAGS = -emit-llvm -O2 -target riscv32
 
-.PHONY: llvm
-llvm:
-	clang $(LL_FLAGS) -I stdlib -c stdlib/malloc.c -o build/malloc.bc
-	clang $(LL_FLAGS) -I stdlib -c test.c -o build/test.bc
-	llvm-link build/test.bc build/malloc.bc -o build/main.bc
-	llvm-dis build/main.bc > build/main.ll
-	make example/brainfuck.s
-
 .PHONY: zig
 zig:
 	cp example/zig/test.bc build/main.bc
