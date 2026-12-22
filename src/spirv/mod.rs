@@ -1155,7 +1155,7 @@ impl CfgBuilder {
     }
 }
 
-pub fn parse_spirv_spec(bytes: &[u8]) -> Module {
+pub fn parse_spirv_spec(bytes: &[u8]) {
     let mut loader = Loader::new();
 
     parse_bytes(bytes, &mut loader).unwrap();
@@ -1203,7 +1203,11 @@ pub fn parse_spirv_spec(bytes: &[u8]) -> Module {
         }
     }
 
+    write(format!("{ltl_table}"), format!("build/test_rv.s"));
+
     let btl_table = crate::ltl::bundle::BtlSymbolTable::new(ltl_table);
+
+    write(format!("{btl_table}"), format!("build/test_vliw.s"));
 
     //println!("btl_table: {btl_table}");
 
@@ -1216,6 +1220,12 @@ pub fn parse_spirv_spec(bytes: &[u8]) -> Module {
             println!("{name}: {stats}");
         }
     }
+}
 
-    return module;
+
+pub fn write(content: String, file_name: String) {
+    use std::io::prelude::*;
+    let mut file = std::fs::File::create(file_name).unwrap();
+
+    file.write_all(content.as_bytes()).unwrap();
 }

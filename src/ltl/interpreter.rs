@@ -102,6 +102,9 @@ impl<'a, A: Arch> Interpreter<'a, A> {
             if let LtlSection::Data(vec) = section {
                 symbols.insert(symbol.clone(), offset);
                 offset += 0x1000 + 4 * vec.len() as i32;
+            } else if let LtlSection::Bss(size) = section {
+                symbols.insert(symbol.clone(), offset);
+                offset += 0x1000 + 4 * *size as i32;
             }
         }
 
@@ -129,6 +132,13 @@ impl<'a, A: Arch> Interpreter<'a, A> {
                     assert!(off == 4); // Byte is not supported now
                     memory.insert(offset / 4, x);
                     offset += off;
+                }
+            }
+
+            if let LtlSection::Bss(size) = section {
+                let offset = symbols[symbol];
+                for i in 0..(size+3)/4 {
+                    memory.insert(offset/4 + i as i32, 0);
                 }
             }
         }
@@ -422,6 +432,9 @@ impl<'a> BtlInterpreter<'a> {
             if let BtlSection::Data(vec) = section {
                 symbols.insert(symbol.clone(), offset);
                 offset += 0x1000 + 4 * vec.len() as i32;
+            } else if let BtlSection::Bss(size) = section {
+                symbols.insert(symbol.clone(), offset);
+                offset += 0x1000 + 4 * *size as i32;
             }
         }
 
@@ -449,6 +462,13 @@ impl<'a> BtlInterpreter<'a> {
                     assert!(off == 4); // Byte is not supported now
                     memory.insert(offset / 4, x);
                     offset += off;
+                }
+            }
+
+            if let BtlSection::Bss(size) = section {
+                let offset = symbols[symbol];
+                for i in 0..(size+3)/4 {
+                    memory.insert(offset/4 + i as i32, 0);
                 }
             }
         }

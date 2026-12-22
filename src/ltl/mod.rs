@@ -222,6 +222,8 @@ impl<A: Arch> Ltl<A> {
         return false;
     }
 
+    /// Generate a generic stack layout, this is not necessary the one chosen by the ABI, instead
+    /// it is used by the generic simulator
     pub fn layout(&self) -> (i32, SparseSecondaryMap<Slot, i32>) {
         let mut slots: SparseSecondaryMap<Slot, i32> = SparseSecondaryMap::new();
         let mut stack_size: i32 = 0;
@@ -263,9 +265,10 @@ impl<A: Arch> Ltl<A> {
     }
 
     pub fn pp(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Generated `push` and `pop` instructions must be used at the entry/exit point of the
+        // function
         let (push, pop, slots) =
             A::gen_layout(&self.stack, self.contains_call());
-        //let (stack_size, slots) = self.layout();
 
         write!(f, "  {push}\n")?;
 
@@ -407,7 +410,11 @@ impl<A: Arch> LtlSymbolTable<A> {
                 Section::Bss(size) =>
                     _ = symbols.insert(name, LtlSection::Bss(size)),
                 Section::Data(words) =>
-                    _ = symbols.insert(name, LtlSection::Data(words)),
+                    if words.iter().all(|w| matches!(w, Word::Int(0))) {
+                        _ = symbols.insert(name, LtlSection::Bss(words.len()*4))
+                    } else {
+                        _ = symbols.insert(name, LtlSection::Data(words))
+                    }
                 Section::Text(mut cfg) => {
                     let coloring = alloc_register::<A>(&mut cfg);
                     _ = symbols.insert(name, LtlSection::Text(Ltl::new(cfg, coloring)));
